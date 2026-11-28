@@ -1,8 +1,11 @@
 name: Build CarLauncher APK
 
 on:
-  push:
   workflow_dispatch:
+  push:
+    paths:
+      - '**.zip'
+      - '.github/workflows/build.yml'
 
 permissions:
   contents: write
@@ -10,87 +13,73 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find and unzip project
+      - name: Find and unpack project
+        shell: bash
         run: |
-          ZIP=$(find . -maxdepth 2 -type f -iname "*.zip" | head -1)
-
-          if [ -z "$ZIP" ]; then
-            echo "ERROR: ZIP project archive not found!"
+          ZIP=./project.zip
+          if [ ! -f "$ZIP" ]; then
+            echo 'ERROR: project.zip not found in repository root.'
             ls -la
             exit 1
           fi
-
-          echo "Found archive: $ZIP"
-
-          mkdir proj
+          echo "Using archive: $ZIP"
+          mkdir -p proj
           unzip -q -o "$ZIP" -d proj
-
-          S=$(find proj \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            | head -1)
-
-          if [ -z "$S" ]; then
-            echo "ERROR: settings.gradle not found"
+          SETTINGS=$(find proj -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -1)
+          if [ -z "$SETTINGS" ]; then
+            echo 'ERROR: Gradle settings file not found.'
             find proj -maxdepth 5 -type f
             exit 1
           fi
-
-          DIR=$(dirname "$S")
-          echo "DIR=$DIR" >> $GITHUB_ENV
-          echo "Project directory: $DIR"
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.9
+          gradle-version: '8.9'
 
-      - name: Fix Target SDK
+      - name: Build signed release APK
+        run: gradle -p "$PROJECT_DIR" clean assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK signature
         run: |
-          sed -i 's/targetSdk 28/targetSdk 33/' "$DIR/app/build.gradle"
-          grep targetSdk "$DIR/app/build.gradle"
-
-      - name: Build Release APK
-        run: |
-          gradle -p "$DIR" assembleRelease \
-            --no-daemon \
-            --stacktrace
-
-      - name: Find and prepare APK
-        run: |
-          echo "Searching for generated APK files..."
-
-          find "$DIR" -type f -name "*.apk" -print
-
-          APK=$(find "$DIR/app/build/outputs" \
-            -type f -name "*.apk" | head -1)
-
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/release" -type f -name '*.apk' | head -1)
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated!"
-            echo "Gradle output:"
-            find "$DIR/app/build/outputs" -type f
+            echo 'ERROR: Release APK not found.'
+            find "$PROJECT_DIR/app/build/outputs" -type f || true
             exit 1
           fi
-
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
           cp "$APK" CarLauncher.apk
-
-          echo "APK successfully prepared:"
           ls -lh CarLauncher.apk
 
-      - name: Publish APK Release
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarLauncher-signed-APK
+          path: CarLauncher.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: CarLauncher build ${{ github.run_number }}
+          tag_name: signed-build-${{ github.run_number }}
+          name: CarLauncher signed build ${{ github.run_number }}
           files: CarLauncher.apk
           make_latest: true
