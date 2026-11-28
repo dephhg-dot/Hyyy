@@ -26,9 +26,9 @@ jobs:
           echo "Found archive: $ZIP"
           mkdir proj
           unzip -q -o "$ZIP" -d proj
-          S=$(find proj -name settings.gradle -o -name settings.gradle.kts | head -1)
+          S=$(find proj \( -name settings.gradle -o -name settings.gradle.kts \) | head -1)
           if [ -z "$S" ]; then
-            echo "ERROR: settings.gradle not found in archive"
+            echo "ERROR: settings.gradle not found"
             find proj -maxdepth 4 -type f
             exit 1
           fi
@@ -43,12 +43,16 @@ jobs:
         with:
           gradle-version: 8.9
 
+      - name: Fix outdated Target SDK
+        run: |
+          sed -i 's/targetSdk 28/targetSdk 33/' "$DIR/app/build.gradle"
+          grep targetSdk "$DIR/app/build.gradle"
+
       - name: Build Release APK
         run: gradle -p "$DIR" assembleRelease --no-daemon --stacktrace
 
       - name: Prepare APK
-        run: |
-          cp "$DIR/app/build/outputs/apk/release/app-release.apk" CarLauncher.apk
+        run: cp "$DIR/app/build/outputs/apk/release/app-release.apk" CarLauncher.apk
 
       - uses: softprops/action-gh-release@v2
         with:
