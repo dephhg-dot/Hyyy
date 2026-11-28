@@ -1,5 +1,5 @@
 
-name: Build
+name: Build CarLauncher APK
 
 on:
   push:
@@ -15,10 +15,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip
+      - name: Find and unzip project
         run: |
-          unzip -q -o project.zip -d proj
-          S=$(find proj -name settings.gradle | head -1)
+          ZIP=$(find . -maxdepth 2 -type f -iname "*.zip" | head -1)
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: ZIP project archive not found!"
+            ls -la
+            exit 1
+          fi
+          echo "Found archive: $ZIP"
+          mkdir proj
+          unzip -q -o "$ZIP" -d proj
+          S=$(find proj -name settings.gradle -o -name settings.gradle.kts | head -1)
+          if [ -z "$S" ]; then
+            echo "ERROR: settings.gradle not found in archive"
+            find proj -maxdepth 4 -type f
+            exit 1
+          fi
           echo "DIR=$(dirname "$S")" >> $GITHUB_ENV
 
       - uses: actions/setup-java@v4
@@ -30,9 +43,12 @@ jobs:
         with:
           gradle-version: 8.9
 
-      - run: gradle -p "$DIR" assembleRelease --no-daemon --stacktrace
+      - name: Build Release APK
+        run: gradle -p "$DIR" assembleRelease --no-daemon --stacktrace
 
-      - run: cp "$DIR/app/build/outputs/apk/release/app-release.apk" CarLauncher.apk
+      - name: Prepare APK
+        run: |
+          cp "$DIR/app/build/outputs/apk/release/app-release.apk" CarLauncher.apk
 
       - uses: softprops/action-gh-release@v2
         with:
