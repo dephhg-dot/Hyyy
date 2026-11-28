@@ -1,12 +1,9 @@
-
 name: Build CarLauncher APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: write
@@ -14,7 +11,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,62 +27,38 @@ jobs:
           gradle-version: '8.9'
 
       - name: Locate project
+        shell: bash
         run: |
-          if [ -f settings.gradle ] || [ -f settings.gradle.kts ]; then
+          if [[ -f settings.gradle || -f settings.gradle.kts ]]; then
             echo "DIR=." >> "$GITHUB_ENV"
           else
-            ZIP=./project.zip
-            test -f "$ZIP" || {
-              echo "project.zip not found in repository root"
-              exit 1
-            }
-
+            test -f project.zip || { echo "project.zip not found"; exit 1; }
             mkdir -p proj
-            unzip -q "$ZIP" -d proj
-
-            S=$(find proj \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
-
-            test -n "$S" || {
-              echo "settings.gradle not found"
-              exit 1
-            }
-
-            echo "DIR=$(dirname "$S")" >> "$GITHUB_ENV"
+            unzip -q project.zip -d proj
+            SETTINGS=$(find proj -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
+            test -n "$SETTINGS" || { echo "Gradle settings file not found"; exit 1; }
+            echo "DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
           fi
 
-      - name: Build APKs
+      - name: Build APK
+        shell: bash
         run: |
-          gradle -p "$DIR" assembleDebug assembleRelease --no-daemon
-
+          gradle -p "$DIR" assembleDebug --no-daemon
           mkdir -p dist
+          APK=$(find "$DIR/app/build/outputs/apk" -type f -name '*.apk' -path '*/debug/*' -print -quit)
+          test -n "$APK" || { echo "Debug APK not found"; find "$DIR/app/build/outputs" -type f; exit 1; }
+          cp "$APK" dist/CarLauncher.apk
 
-          echo "Searching for APK files..."
-          find "$DIR/app/build/outputs" -type f -name "*.apk"
-
-          DEBUG_APK=$(find "$DIR/app/build/outputs/apk" -type f -name "*.apk" | grep "/debug/" | head -n 1 || true)
-          RELEASE_APK=$(find "$DIR/app/build/outputs/apk" -type f -name "*.apk" | grep "/release/" | head -n 1 || true)
-
-          if [ -z "$DEBUG_APK" ]; then
-            echo "DEBUG APK NOT FOUND"
-            exit 1
-          fi
-
-          cp "$DEBUG_APK" dist/CarLauncher.apk
-
-          if [ -n "$RELEASE_APK" ]; then
-            cp "$RELEASE_APK" dist/CarLauncher-release.apk
-          fi
-
-      - name: Upload APK artifacts
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CarLauncher-APKs
-          path: dist/*.apk
+          name: CarLauncher-APK
+          path: dist/CarLauncher.apk
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: CarLauncher build ${{ github.run_number }}
-          files: dist/*.apk
+          files: dist/CarLauncher.apk
           make_latest: true
