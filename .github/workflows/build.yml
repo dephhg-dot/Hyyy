@@ -1,10 +1,11 @@
+
 name: Build CarLauncher APK
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -20,68 +21,72 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Find Android project
-        shell: bash
+      - name: Check archive
         run: |
-          if [[ -f settings.gradle || -f settings.gradle.kts ]]; then
-            DIR="$GITHUB_WORKSPACE"
-          else
-            ZIP=$(find . -maxdepth 3 -type f -iname "*.zip" | head -n 1)
-
-            if [[ -z "$ZIP" ]]; then
-              echo "Android project ZIP not found"
-              exit 1
-            fi
-
-            mkdir -p proj
-            unzip -q "$ZIP" -d proj
-
-            SETTINGS=$(find proj -type f \( \
-              -name settings.gradle -o \
-              -name settings.gradle.kts \
-            \) | head -n 1)
-
-            if [[ -z "$SETTINGS" ]]; then
-              echo "settings.gradle not found in archive"
-              exit 1
-            fi
-
-            DIR=$(dirname "$SETTINGS")
-          fi
-
-          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
-          echo "Found project: $DIR"
-
-      - name: Build APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug
-
-      - name: Prepare APK
-        run: |
-          mkdir -p dist
-          APK=$(find "$PROJECT_DIR" -type f -name "*.apk" | head -n 1)
-
-          if [[ -z "$APK" ]]; then
-            echo "APK not found"
+          if [ ! -f "CarLauncher-reference-layout.zip" ]; then
+            echo "ERROR: CarLauncher-reference-layout.zip not found"
+            ls -la
             exit 1
           fi
 
-          cp "$APK" dist/CarLauncher.apk
+      - name: Extract project
+        run: |
+          mkdir -p proj
+          unzip -q "CarLauncher-reference-layout.zip" -d proj
+          echo "Archive extracted"
+          find proj -maxdepth 4 -type f | head -100
+
+      - name: Find Android project
+        run: |
+          DIR=$(find "$GITHUB_WORKSPACE/proj" \
+            -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -printf '%h\n' | head -1)
+
+          if [ -z "$DIR" ]; then
+            echo "ERROR: Android Gradle project not found"
+            find proj -maxdepth 5 -type f
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$DIR" >> $GITHUB_ENV
+          echo "Found project: $DIR"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR"
+
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew --no-daemon assembleDebug assembleRelease
+          else
+            echo "ERROR: gradlew not found in project"
+            exit 1
+          fi
+
+      - name: Find APK files
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/output"
+
+          find "$PROJECT_DIR" -type f -name "*.apk" \
+            -exec cp {} "$GITHUB_WORKSPACE/output/" \;
+
+          if [ -z "$(ls -A "$GITHUB_WORKSPACE/output")" ]; then
+            echo "ERROR: APK files not found"
+            exit 1
+          fi
+
+          ls -lh "$GITHUB_WORKSPACE/output"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CarLauncher-APK
-          path: dist/CarLauncher.apk
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: carlauncher-build
-          name: CarLauncher Build
-          files: dist/CarLauncher.apk
-          make_latest: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          path: output/*.apk
+          if-no-files-found: error
+          retention-days: 14
