@@ -2,8 +2,6 @@ name: Build CarLauncher APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main, master]
 
 permissions:
   contents: write
@@ -11,6 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,33 +22,55 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
 
-      - name: Locate project
+      - name: Find Android project
         shell: bash
         run: |
           if [[ -f settings.gradle || -f settings.gradle.kts ]]; then
-            echo "DIR=." >> "$GITHUB_ENV"
+            DIR="$GITHUB_WORKSPACE"
           else
-            test -f project.zip || { echo "project.zip not found"; exit 1; }
+            ZIP=$(find . -maxdepth 3 -type f -iname "*.zip" | head -n 1)
+
+            if [[ -z "$ZIP" ]]; then
+              echo "Android project ZIP not found"
+              exit 1
+            fi
+
             mkdir -p proj
-            unzip -q project.zip -d proj
-            SETTINGS=$(find proj -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
-            test -n "$SETTINGS" || { echo "Gradle settings file not found"; exit 1; }
-            echo "DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+            unzip -q "$ZIP" -d proj
+
+            SETTINGS=$(find proj -type f \( \
+              -name settings.gradle -o \
+              -name settings.gradle.kts \
+            \) | head -n 1)
+
+            if [[ -z "$SETTINGS" ]]; then
+              echo "settings.gradle not found in archive"
+              exit 1
+            fi
+
+            DIR=$(dirname "$SETTINGS")
           fi
 
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Found project: $DIR"
+
       - name: Build APK
-        shell: bash
+        run: gradle -p "$PROJECT_DIR" assembleDebug
+
+      - name: Prepare APK
         run: |
-          gradle -p "$DIR" assembleDebug --no-daemon
           mkdir -p dist
-          APK=$(find "$DIR/app/build/outputs/apk" -type f -name '*.apk' -path '*/debug/*' -print -quit)
-          test -n "$APK" || { echo "Debug APK not found"; find "$DIR/app/build/outputs" -type f; exit 1; }
+          APK=$(find "$PROJECT_DIR" -type f -name "*.apk" | head -n 1)
+
+          if [[ -z "$APK" ]]; then
+            echo "APK not found"
+            exit 1
+          fi
+
           cp "$APK" dist/CarLauncher.apk
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CarLauncher-APK
@@ -58,7 +79,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: CarLauncher build ${{ github.run_number }}
+          tag_name: carlauncher-build
+          name: CarLauncher Build
           files: dist/CarLauncher.apk
           make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
