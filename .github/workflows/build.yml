@@ -1,9 +1,7 @@
+
 name: Build CarLauncher APK
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -21,28 +19,27 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
 
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses || true
-
-      - name: Install Android SDK platform
+      - name: Install Android SDK Platform
         run: sdkmanager "platforms;android-35"
 
-      - name: Install Android build tools
+      - name: Install Android Build Tools
         run: sdkmanager "build-tools;35.0.0"
 
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: 8.9
 
-      - name: Unpack project ZIP
+      - name: Prepare project
         run: |
-          unzip -q CarLauncherProject.zip -d project
+          unzip -o CarLauncherProject.zip -d project
           test -f project/CarLauncherProject/app/src/main/AndroidManifest.xml
 
       - name: Build APK
@@ -54,4 +51,3 @@ jobs:
         with:
           name: CarLauncher-debug-apk
           path: project/CarLauncherProject/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
